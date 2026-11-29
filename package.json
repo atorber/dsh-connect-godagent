@@ -25,9 +25,7 @@
       "platform": "web",
       "inject": [
         "@deepseek-ai/dsh-client-ui-settings",
-        "@deepseek-ai/dsh-client-ui-slots",
-        "remote",
-        "remote.settings"
+        "@deepseek-ai/dsh-client-ui-slots"
       ]
     }
   },

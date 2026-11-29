@@ -77,9 +77,19 @@ const scopeInstance = {
   async set(field, value) { this.snapshots.push({ ...this.snapshots.at(-1), value: { ...this.snapshots.at(-1).value, [field]: value } }); this.listeners.forEach((f) => f()); return true; },
 };
 const configForms = {
+  describe() { return mirrorInstance; },
   whileServed(namespaces, register) { return register(servedNamespaces); },
   get() { return scopeInstance; },
 };
+const mirrorInstance = {
+  snapshot: { status: 'ready', view: { namespaces: [{ ns: 'dsh-connect-godagent' }] }, error: null },
+  listeners: [],
+  ensureCalls: 0,
+  getSnapshot() { return this.snapshot; },
+  subscribe(fn) { this.listeners.push(fn); return () => {}; },
+  async ensure() { this.ensureCalls++; },
+};
+ctx.configForms = configForms;
 
 console.log('== apply：设置节注册 ==');
 const exports1 = window.__ModuleLoader__ // 占位防 lint
@@ -92,7 +102,8 @@ const clientExports = (() => { // 重新加载拿 exports（工厂 return 值）
 })();
 
 ok(typeof clientExports?.apply === 'function', '导出 apply');
-ok(Array.isArray(clientExports?.inject) && clientExports.inject.includes('slots'), '导出 inject=["slots"]');
+ok(Array.isArray(clientExports?.inject) && clientExports.inject.includes('slots') && clientExports.inject.includes('configForms'), '导出 inject 含 slots 与 configForms');
+ok(!clientExports.inject.includes('remote') && !clientExports.inject.includes('remote.settings'), 'inject 不再依赖 remote/remote.settings');
 ok(clientExports?.name === 'dsh-connect-godagent', '导出 name');
 
 clientExports.apply(ctx);
@@ -109,6 +120,7 @@ console.log('== 组件渲染 ==');
 hookStates = []; hookIndex = 0; pendingEffects.length = 0;
 const injected = section.spec.inject();
 ok(injected.settingsScope === scopeInstance, 'inject 注入 settingsScope');
+ok(injected.settingsMirror === mirrorInstance, 'inject 注入 settingsMirror');
 ok(injected.surface === 'settings', 'inject 注入 surface');
 const render = () => { hookIndex = 0; pendingEffects.length = 0; return section.component({ ...injected, label: section.spec.label() }); };
 let tree = render();
@@ -135,59 +147,94 @@ ok(sawGroupCheckboxes >= 2, `分组复选框（${sawGroupCheckboxes} 个 ≥ 2�
 ok(sawSaveButton, '保存按钮');
 ok(sawTextarea, '模型白名单 textarea');
 
-console.log('== fetchGroups 失败容错 ==');
-// （组件已容忍 groups=[] + groupError，见渲染分支）
+console.log('== loading → ready 响应式更新（不再被 setDraft(undefined) bailout 卡死） ==');
+{
+  let snap = { status: 'loading', value: undefined };
+  const listeners = [];
+  const dynamicScope = {
+    getSnapshot: () => snap,
+    subscribe: (fn) => { listeners.push(fn); return () => {}; },
+  };
+  hookStates = []; hookIndex = 0; pendingEffects.length = 0;
+  let t = section.component({ settingsScope: dynamicScope, settingsMirror: mirrorInstance, label: 'God Agent' });
+  for (const fn of pendingEffects) fn();
+  const findText = (node, needle) => {
+    if (!node) return false;
+    if (typeof node === 'string') return node.includes(needle);
+    if (Array.isArray(node)) return node.some((c) => findText(c, needle));
+    if (typeof node === 'object' && node.$$el) return findText(node.children, needle);
+    return false;
+  };
+  ok(findText(t, '等待God Agent主配置就绪'), 'loading 态显示等待文案');
+  snap = { status: 'ready', value: { enabled: true, enabledGroups: ['default', 'cn'], enabledModelIds: [], refreshMinutes: 30 } };
+  listeners.forEach((fn) => fn());
+  hookIndex = 0; pendingEffects.length = 0;
+  t = section.component({ settingsScope: dynamicScope, settingsMirror: mirrorInstance, label: 'God Agent' });
+  ok(!findText(t, '等待God Agent主配置就绪'), 'subscribe 更新 snapshot 后立即变为 ready，不再卡等待');
+}
 
-
-console.log('== healDescribe（同值写回自愈） ==');
-// mock remote：describe 返回带 revision 的行；mutate 记录调用
-const remoteCalls = { describe: 0, mutate: [] };
-const remoteSettings = {
-  describe: async () => { remoteCalls.describe++; return ({ namespaces: [{ ns: 'dsh-connect-godagent', value: { enabled: true, refreshMinutes: 45 }, revision: 7 }] }); },
-  mutate: async (ns, ops, revision) => { remoteCalls.mutate.push([ns, ops, revision]); return { ok: true }; },
-};
-const beforeLen = slotRegistrations.length;
-ctx.remote = { settings: remoteSettings };
-clientExports.apply(ctx);
-const section2 = slotRegistrations.slice(beforeLen).find((r) => r.spec.name === 'settings.section');
-ok(!!section2, '带 remote 的 apply 仍注册设置节');
-ok(clientExports.inject.includes('remote') && clientExports.inject.includes('remote.settings'), 'inject 含 remote/remote.settings');
-const injected2 = section2.spec.inject();
-ok(typeof injected2.healDescribe === 'function', 'inject 注入 healDescribe');
-await injected2.healDescribe();
-ok(remoteCalls.describe === 1, 'heal 调了一次 describe');
-ok(remoteCalls.mutate.length === 1
-  && remoteCalls.mutate[0][0] === 'dsh-connect-godagent'
-  && JSON.stringify(remoteCalls.mutate[0][1]) === JSON.stringify([{ op: 'set', path: ['refreshMinutes'], value: 45 }])
-  && remoteCalls.mutate[0][2] === 7,
-  'heal 用原值+原 revision 写回一次（同值写 → document-updated → mirror 重拉）');
-
-console.log('== slow 分支：12s 未 ready 自动自愈一次 ==');
+console.log('== mirror 退回 idle 时自动通过 ensure() 重试 + 10s slow 显示重试按钮 ==');
 const realSetTimeout = globalThis.setTimeout;
 const timers = [];
 globalThis.setTimeout = (fn, ms) => { timers.push([fn, ms]); return timers.length; };
 try {
   hookStates = []; hookIndex = 0; pendingEffects.length = 0;
-  let healCount = 0;
+  let ensureCount = 0;
   const loadingScope = { getSnapshot: () => ({ status: 'loading' }), subscribe: () => () => {} };
-  const slowInjected = { settingsScope: loadingScope, healDescribe: async () => { healCount++; } };
-  let slowTree = section2.component({ ...slowInjected, label: 'God Agent' });
+  const idleMirror = {
+    getSnapshot: () => ({ status: 'idle', view: undefined, error: 'ws timeout' }),
+    subscribe: () => () => {},
+    ensure: async () => { ensureCount++; },
+  };
+  let slowTree = section.component({ settingsScope: loadingScope, settingsMirror: idleMirror, label: 'God Agent' });
   for (const fn of pendingEffects) fn();
-  const t12 = timers.find(([, ms]) => ms === 12000);
-  ok(!!t12, '12s 未 ready 进入 slow');
-  t12[0]();
-  await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r));
-  pendingEffects.length = 0;
-  hookIndex = 0; // 关键：同一组件的二次渲染要从 0 重新映射 hooks（hookStates 保留）
-  slowTree = section2.component({ ...slowInjected, label: 'God Agent' });
-  for (const fn of pendingEffects) fn();
-  const t12b = timers.slice().reverse().find(([, ms]) => ms === 12000);
-  ok(!!t12b, '仍不 ready 会再挂 slow 计时器');
-  t12b[0]();
-  await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r));
-  ok(healCount === 1, '自愈只自动执行一次（第二次给手动重试）');
+  const t1500 = timers.find(([, ms]) => ms === 1500);
+  const t10000 = timers.find(([, ms]) => ms === 10000);
+  ok(!!t1500, '注册 1.5s 轻量重试定时器');
+  ok(!!t10000, '注册 10s slow 定时器');
+  t1500[0]();
+  await new Promise((r) => setImmediate(r));
+  ok(ensureCount === 1, 'idle 时调用 mirror.ensure() 重拉 describe');
+  t10000[0]();
+  hookIndex = 0; pendingEffects.length = 0;
+  slowTree = section.component({ settingsScope: loadingScope, settingsMirror: idleMirror, label: 'God Agent' });
+  const textOf = (n) => (typeof n === 'string' ? n : Array.isArray(n) ? n.map(textOf).join('') : n?.$$el ? textOf(n.children) : '');
+  const fullText = textOf(slowTree);
+  ok(fullText.includes('ws timeout') && fullText.includes('重试'), 'slow/错误态展示真实 error 与手动重试按钮');
 } finally {
   globalThis.setTimeout = realSetTimeout;
+}
+
+console.log('== save 不误清空未编辑的 secret apiKey ==');
+{
+  const mutateCalls = [];
+  const saveScope = {
+    getSnapshot: () => ({ status: 'ready', value: { enabled: true, enabledGroups: ['default'], enabledModelIds: [], refreshMinutes: 30 } }),
+    subscribe: () => () => {},
+    mutate: async (ops) => { mutateCalls.push(ops); return true; },
+  };
+  hookStates = []; hookIndex = 0; pendingEffects.length = 0;
+  let t = section.component({ settingsScope: saveScope, settingsMirror: mirrorInstance, label: 'God Agent' });
+  // 找到刷新周期 input 并触发 onChange，形成仅含 refreshMinutes 的 draft
+  const findNode = (node, pred) => {
+    if (!node || typeof node !== 'object') return null;
+    if (node.$$el) {
+      if (pred(node)) return node;
+      for (const c of node.children) { const r = findNode(c, pred); if (r) return r; }
+    } else if (Array.isArray(node)) {
+      for (const c of node) { const r = findNode(c, pred); if (r) return r; }
+    }
+    return null;
+  };
+  const refreshInput = findNode(t, (n) => n.type === 'input' && n.props?.id === 'dsh-godagent-refresh');
+  refreshInput.props.onChange({ target: { value: '15' } });
+  hookIndex = 0; pendingEffects.length = 0;
+  t = section.component({ settingsScope: saveScope, settingsMirror: mirrorInstance, label: 'God Agent' });
+  const saveBtn = findNode(t, (n) => n.type === 'button' && n.children.includes('保存'));
+  await saveBtn.props.onClick();
+  ok(mutateCalls.length === 1, '使用原子 mutate 一次写入');
+  ok(!mutateCalls[0].some((op) => op.path?.[0] === 'apiKey'), '未编辑 apiKey 时不写入空字符串覆盖已有 secret');
+  ok(mutateCalls[0].some((op) => op.path?.[0] === 'refreshMinutes' && op.value === 15), '正确写入修改后的 refreshMinutes=15');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
