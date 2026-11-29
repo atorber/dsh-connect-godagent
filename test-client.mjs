@@ -237,5 +237,233 @@ console.log('== save 不误清空未编辑的 secret apiKey ==');
   ok(mutateCalls[0].some((op) => op.path?.[0] === 'refreshMinutes' && op.value === 15), '正确写入修改后的 refreshMinutes=15');
 }
 
+const textOf = (n) => (typeof n === 'string' ? n : Array.isArray(n) ? n.map(textOf).join('') : n?.$$el ? textOf(n.children) : '');
+const findNode = (node, pred) => {
+  if (!node || typeof node !== 'object') return null;
+  if (node.$$el) {
+    if (pred(node)) return node;
+    for (const c of node.children) { const r = findNode(c, pred); if (r) return r; }
+  } else if (Array.isArray(node)) {
+    for (const c of node) { const r = findNode(c, pred); if (r) return r; }
+  }
+  return null;
+};
+
+console.log('== 状态栏展示独立登录邮箱与积分 ==');
+{
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/api/god-agent/groups')) {
+      return { ok: true, status: 200, json: async () => ({ code: 0, data: [{ code: 'default', name: '默认分组', multiplier: 1, model_count: 114 }] }) };
+    }
+    if (u.includes('/plugins/dsh-connect-godagent/status')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          authMode: 'standalone',
+          account: { uid: 77, email: 'standalone@gptgod.online', credits: 123.45, checkin: true },
+          totalModels: 188,
+          lastError: null,
+        }),
+      };
+    }
+    return { ok: false, status: 404, json: async () => ({}) };
+  };
+  try {
+    hookStates = []; hookIndex = 0; pendingEffects.length = 0;
+    let t = section.component({ settingsScope: scopeInstance, settingsMirror: mirrorInstance, label: 'God Agent' });
+    for (const fn of pendingEffects) fn();
+    await new Promise((r) => setImmediate(r));
+    hookIndex = 0; pendingEffects.length = 0;
+    t = section.component({ settingsScope: scopeInstance, settingsMirror: mirrorInstance, label: 'God Agent' });
+    const txt = textOf(t);
+    ok(txt.includes('已独立登录'), '状态栏显示“已独立登录”徽章');
+    ok(txt.includes('standalone@gptgod.online'), '状态栏显示当前登录邮箱');
+    ok(txt.includes('123.45'), '状态栏显示积分余额');
+    ok(txt.includes('188 模型'), '状态栏显示已挂载模型总数');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+}
+
+console.log('== 邮箱密码登录提交流程 ==');
+{
+  const prevFetch = globalThis.fetch;
+  let loginPayload;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.includes('/api/god-agent/groups')) {
+      return { ok: true, status: 200, json: async () => ({ code: 0, data: [{ code: 'default', name: '默认分组', multiplier: 1, model_count: 100 }] }) };
+    }
+    if (u.includes('/plugins/dsh-connect-godagent/status')) {
+      return { ok: true, status: 200, json: async () => ({ ok: true, authMode: 'none', account: null, totalModels: 0, lastError: null }) };
+    }
+    if (u.includes('/plugins/dsh-connect-godagent/auth/login')) {
+      loginPayload = JSON.parse(init.body);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          authMode: 'standalone',
+          account: { uid: 88, email: loginPayload.email, credits: 50 },
+          totalModels: 96,
+        }),
+      };
+    }
+    return { ok: false, status: 404, json: async () => ({}) };
+  };
+  try {
+    hookStates = []; hookIndex = 0; pendingEffects.length = 0;
+    let t = section.component({ settingsScope: scopeInstance, settingsMirror: mirrorInstance, label: 'God Agent' });
+    for (const fn of pendingEffects) fn();
+    await new Promise((r) => setImmediate(r));
+    const rerender = () => { hookIndex = 0; pendingEffects.length = 0; return section.component({ settingsScope: scopeInstance, settingsMirror: mirrorInstance, label: 'God Agent' }); };
+    t = rerender();
+    const pwTabBtn = findNode(t, (n) => n.type === 'button' && textOf(n) === '邮箱密码登录');
+    ok(!!pwTabBtn, '存在“邮箱密码登录”Tab');
+    pwTabBtn.props.onClick();
+    t = rerender();
+
+    const emailInput = findNode(t, (n) => n.type === 'input' && n.props?.id === 'dsh-godagent-login-email');
+    const pwInput = findNode(t, (n) => n.type === 'input' && n.props?.id === 'dsh-godagent-login-password');
+    ok(!!emailInput && !!pwInput, '渲染邮箱与密码输入框');
+    emailInput.props.onChange({ target: { value: 'alice@example.com' } });
+    pwInput.props.onChange({ target: { value: 'my-pass-123' } });
+    t = rerender();
+
+    const submitBtn = findNode(t, (n) => n.type === 'button' && textOf(n) === '登录');
+    await submitBtn.props.onClick();
+    t = rerender();
+    ok(loginPayload?.email === 'alice@example.com' && loginPayload?.password === 'my-pass-123', '提交邮箱与密码到 /auth/login');
+    const afterTxt = textOf(t);
+    ok(afterTxt.includes('已独立登录') && afterTxt.includes('alice@example.com'), '登录成功后状态栏切换为独立登录并展示邮箱');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+}
+
+console.log('== 扫码授权启动渲染 <svg> 二维码与短码并轮询成功 ==');
+{
+  const prevFetch = globalThis.fetch;
+  const realSetTimeout2 = globalThis.setTimeout;
+  const realClearTimeout2 = globalThis.clearTimeout;
+  const pollTimers = [];
+  globalThis.setTimeout = (fn, ms) => {
+    if (ms === 2000) {
+      pollTimers.push(fn);
+      return pollTimers.length;
+    }
+    return realSetTimeout2(fn, ms);
+  };
+  globalThis.clearTimeout = (id) => { try { realClearTimeout2(id); } catch {} };
+
+  let pollCalled = 0;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.includes('/api/god-agent/groups')) {
+      return { ok: true, status: 200, json: async () => ({ code: 0, data: [{ code: 'default', name: '默认分组', multiplier: 1, model_count: 100 }] }) };
+    }
+    if (u.includes('/plugins/dsh-connect-godagent/status')) {
+      return { ok: true, status: 200, json: async () => ({ ok: true, authMode: 'none', account: null, totalModels: 0, lastError: null }) };
+    }
+    if (u.includes('/plugins/dsh-connect-godagent/auth/qr?action=start')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          loginId: 'qr-login-1',
+          code: 'A7KD93MP',
+          displayCode: 'A7KD-93MP',
+          url: 'https://gptgod.online/qr?c=A7KD93MP',
+          qr: { size: 33, modules: 29, margin: 2, path: 'M2 2h7v1h-7z' },
+        }),
+      };
+    }
+    if (u.includes('/plugins/dsh-connect-godagent/auth/qr?action=poll')) {
+      pollCalled += 1;
+      const body = JSON.parse(init.body);
+      ok(body.loginId === 'qr-login-1', '轮询携带 loginId');
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          status: 'approved',
+          authMode: 'standalone',
+          account: { uid: 99, email: 'qruser@example.com', credits: 66 },
+          totalModels: 140,
+        }),
+      };
+    }
+    return { ok: false, status: 404, json: async () => ({}) };
+  };
+  try {
+    hookStates = []; hookIndex = 0; pendingEffects.length = 0;
+    let t = section.component({ settingsScope: scopeInstance, settingsMirror: mirrorInstance, label: 'God Agent' });
+    for (const fn of pendingEffects) fn();
+    await new Promise((r) => setImmediate(r));
+    const rerender = () => { hookIndex = 0; pendingEffects.length = 0; return section.component({ settingsScope: scopeInstance, settingsMirror: mirrorInstance, label: 'God Agent' }); };
+    t = rerender();
+
+    const startQrBtn = findNode(t, (n) => n.type === 'button' && textOf(n) === '生成授权二维码 / 短码');
+    ok(!!startQrBtn, '存在“生成授权二维码 / 短码”按钮');
+    await startQrBtn.props.onClick();
+    t = rerender();
+    for (const fn of pendingEffects) fn(); // 挂载 QR 轮询 effect
+
+    const qrSvg = findNode(t, (n) => n.type === 'svg' && n.props?.['aria-label'] === 'gptgod 授权二维码');
+    const qrLink = findNode(t, (n) => n.type === 'a' && n.props?.href === 'https://gptgod.online/qr?c=A7KD93MP');
+    ok(!!qrSvg, '渲染内联 <svg> 二维码');
+    ok(!!qrLink && textOf(t).includes('A7KD-93MP'), '渲染 8 位短码与网页一键批准链接');
+    ok(pollTimers.length >= 1, '注册 2000ms QR 轮询定时器');
+    await pollTimers[0]();
+    t = rerender();
+    ok(pollCalled === 1 && textOf(t).includes('qruser@example.com'), '轮询 approved 后更新登录状态并收起面板');
+  } finally {
+    globalThis.setTimeout = realSetTimeout2;
+    globalThis.clearTimeout = realClearTimeout2;
+    globalThis.fetch = prevFetch;
+  }
+}
+
+console.log('== 保存配置触发 /catalog/refresh ==');
+{
+  const prevFetch = globalThis.fetch;
+  let refreshHits = 0;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/plugins/dsh-connect-godagent/catalog/refresh')) {
+      refreshHits += 1;
+      return { ok: true, status: 200, json: async () => ({ ok: true, authMode: 'apikey', account: null, totalModels: 55 }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ code: 0, data: [] }) };
+  };
+  try {
+    const saveScope2 = {
+      getSnapshot: () => ({ status: 'ready', value: { enabled: true, enabledGroups: ['default'], enabledModelIds: [], refreshMinutes: 30 } }),
+      subscribe: () => () => {},
+      mutate: async () => true,
+    };
+    hookStates = []; hookIndex = 0; pendingEffects.length = 0;
+    let t = section.component({ settingsScope: saveScope2, settingsMirror: mirrorInstance, label: 'God Agent' });
+    const refreshInput = findNode(t, (n) => n.type === 'input' && n.props?.id === 'dsh-godagent-refresh');
+    refreshInput.props.onChange({ target: { value: '20' } });
+    hookIndex = 0; pendingEffects.length = 0;
+    t = section.component({ settingsScope: saveScope2, settingsMirror: mirrorInstance, label: 'God Agent' });
+    const saveBtn = findNode(t, (n) => n.type === 'button' && n.children.includes('保存'));
+    await saveBtn.props.onClick();
+    hookIndex = 0; pendingEffects.length = 0;
+    t = section.component({ settingsScope: saveScope2, settingsMirror: mirrorInstance, label: 'God Agent' });
+    ok(refreshHits === 1 && textOf(t).includes('55'), '保存配置后立即调用 /catalog/refresh 并更新已挂载模型数');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

@@ -1,41 +1,35 @@
 # dsh-connect-godagent
 
-把本机登录的 [God Agent](https://gptgod.online) 桌面 App（gptgod.online 中转）的模型接入 DSH。
+把 [God Agent / gptgod](https://gptgod.online) 的聊天模型接入 DSH——**可完全脱离 God Agent 桌面端独立运行（跨 macOS / Linux / Windows）**，也支持在未独立登录时自动复用本机 God Agent 桌面端登录态。
 
 参考 [dsh-connect-workbuddy](https://github.com/dingminhua/dsh-connect-workbuddy) 的实现思路（pi-ai Provider + PiAiAdapter 装配范式）。
 
 ## 工作原理
 
-1. **凭据复用**（按优先级）：
-   - God Agent 把会话 cookie（`EGG_SESS` + `EGG_SESS.sig`）存在
-     `~/Library/Caches/com.xiangsx.godagent/.cookies`；
-   - cookie 失效时读取 Keychain 里的 refresh_token
-     （`security find-generic-password -s com.xiangsx.godagent -w`），
-     调 `POST /api/user/app-refresh-login` 换新会话。
-     **refresh_token 是单次轮换的**，拿到新值立刻写回 Keychain（`-U` 更新），
-     与 App 共享同一凭据槽。
-2. **API Key**：自动在 gptgod 创建一枚 `title="DSH GodAgent"` 的 sk- key
-   （gptgod 的 key 全文只在创建响应出现，因此存进
-   `~/.dsh/godagent-connect/state.json`，0600；state 丢失时删旧建新保证幂等）。
-   也可在插件设置里显式填 `apiKey`。
-3. **模型目录**：`GET https://api.gptgod.online/v1/models`（Bearer sk-），
-   能力元数据（vision / reasoning / context_window / max_output_tokens）取自
-   God Agent App 本地 `cap-cache.json`（App 自己对每模型×格式做过真实探测；
-   openai 格式探测失败的模型默认排除，可用 `enabledModelIds` 显式点名覆盖）。
+1. **4 级鉴权回退链（全部直接对接 `https://gptgod.online/api`）**：
+   - **独立登录态**（`~/.dsh/godagent-connect/state.json`，`0600`）：
+     - **扫码 / 网页短码一键授权**：插件本地调 `POST /api/user/qr-auth/create` 并用纯 JS 零依赖编码器生成内联 SVG 二维码与 8 位短码（`https://gptgod.online/qr?c=...`），批准后自动换取会话 Cookie 与独立的 `refresh_token`，**绝不写系统钥匙串**；
+     - **邮箱 + 密码登录**：密码在本地计算无盐小写 MD5 后调 `POST /api/user/login` 登录，并签发独立 `refresh_token` 自动续期。
+   - **本机 God Agent 桌面端自动回退**（仅未独立登录时触发）：
+     - 自动读取 `~/Library/Caches/com.xiangsx.godagent/.cookies` 与 macOS Keychain（`com.xiangsx.godagent`）中的 `refresh_token`（单次轮换并立刻写回 Keychain，避免影响桌面端冷启动）。
+   - **纯 API Key 模式**：未登录账号时，也可直接在插件设置填写 `sk-…` API Key 运行（使用 `default` 分组）。
+2. **运行时分组令牌（`gat-`）**：
+   - 在会话登录模式下（独立登录或本机回退），插件按启用分组调用 `POST /api/user/device/token` 签发 12 小时有效的 `gat-` 设备运行时令牌（提前 1 小时自动续期、退出时自动吊销），不再在 gptgod 控制台堆积大量永久 `sk-` Key；若上游未开放设备令牌接口则回退为 `/api/user/api/create`。
+3. **模型目录与能力元数据（无需桌面端本地文件）**：
+   - 模型清单来自 `GET https://api.gptgod.online/v1/models`（按分组 Bearer 令牌鉴权）；
+   - 分组清单与能力参数（`context_window` / `max_output_tokens` / `reasoning` / `vision` / `func` / 费率）直接取自公开接口 `GET https://gptgod.online/api/god-agent/groups?caps=1` 与账户接口 `GET https://gptgod.online/api/god-agent/info?caps=1`，不再强依赖桌面端 `cap-cache.json`。
 
 ## 分组（多倍率）
 
-gptgod 的模型按**分组**计费（倍率 0.3×–5× 不等），分组由 API key 绑定
-（请求头/模型名前缀均无效，实测）。因此插件为每个启用分组自动创建一枚
-专用 key（`DSH GodAgent · <分组code>`），并注册为独立 provider：
+gptgod 的模型按**分组**计费（倍率 0.01×–5× 不等），分组由请求携带的令牌（`gat-` / `sk-`）绑定。插件为每个启用分组自动签发对应分组令牌并注册为独立 provider：
 
 | provider id | 说明 |
 | --- | --- |
 | `godagent` | default 分组（1×，账户级模型目录） |
 | `godagent:<分组code>` | 其他分组，如 `godagent:cc-cheap`（0.4×）、`godagent:codex`（0.3×） |
 
-- 分组清单来自公开接口 `GET /api/god-agent/groups`（缓存 6h），
-  含 `name/multiplier/models/pricing`；倍率会显示在 provider 名称上。
+- 分组清单来自公开接口 `GET /api/god-agent/groups?caps=1`（缓存 6h），
+  含 `name/multiplier/models/pricing/caps`；倍率会显示在 provider 名称上。
 - **非 default 分组的 `models` 清单即权威**（`/v1/models` 只反映 default 组的面），
   分组专属模型（如 codex 组的 `gpt-6-sol`）直接从清单注册。
 - `enabledGroups` 设置控制启用哪些分组（留空 = 仅 default，`default` 永远保留）；
@@ -53,7 +47,7 @@ gptgod 的模型按**分组**计费（倍率 0.3×–5× 不等），分组由 A
 | `token` | `gemini-3-pro · 0.02/0分/M` | 积分计价 × 倍率（非美元） |
 | `characters` | `· 按字符` | 按字符计费 |
 
-价格全部取自公开接口 `GET /api/god-agent/groups` 返回的
+价格全部取自公开接口 `GET /api/god-agent/groups?caps=1` 返回的
 `pricing` + `multiplier` 并直接相乘，展示的就是该分组的实际费率；
 分组倍率另显示在 provider 名称上（如 `God Agent · ClaudeCode 青春版 (0.4×)`）。
 provider 目录按倍率升序注册，搜索同名模型时回车直选最便宜分组。
@@ -61,37 +55,24 @@ provider 目录按倍率升序注册，搜索同名模型时回车直选最便�
 ## 设置项
 
 **GUI 设置页**：设置 → God Agent（参考 WorkBuddy 的 `settings.section` 范式注册）。
-可视化编辑以下全部字段：分组列表从公开接口实时拉取（带倍率/模型数徽章），
-保存后模型目录按新配置自动重建；分组 key 首次启用时自动创建。
+顶部提供**账号与登录状态**面板（展示当前鉴权模式、邮箱、剩余积分与已挂载模型数），支持**扫码 / 网页短码一键授权**、**邮箱密码登录**、**退出登录**与**一键刷新目录**；下方表单支持配置分组勾选、模型白名单、可选 `sk-` API Key 与刷新周期，保存后自动触发目录重建。
 
 **volatile 生效机制**：全部字段都标 schemastery `.volatile()`——DSH 设置页
-（`dsh-settings` 的 `volatileForm`）只展示带 `meta.volatile` 标记的字段，普通标量
-Config 的整个 namespace 会从 `settings.describe()` 消失（表现为"等待宿主配置就绪…"）。
-代价是 volatile-only 变更不重载插件（apply 不重跑），宿主侧由 60s 配置指纹巡检
-补偿：enabled/enabledGroups/enabledModelIds/refreshMinutes 任一变化即重新拉目录并
-重注册（先 dispose 旧句柄），最迟 60s 生效；停用开关会注销全部 provider。
+（`dsh-settings` 的 `volatileForm`）只展示带 `meta.volatile` 标记的字段。保存后会立即调用插件路由 `/plugins/dsh-connect-godagent/catalog/refresh` 重建目录，同时宿主侧保留 60s 配置指纹巡检兜底。
 
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
 | `enabled` | `true` | 启用 God Agent (gptgod) 模型接入 |
-| `apiKey` | `''` | gptgod API Key（sk-…），仅用于 default 分组；其余分组自动创建 |
+| `apiKey` | `''` | 可选 `sk-…` API Key（用于纯 API Key 免登录模式或覆盖 default 分组） |
 | `enabledGroups` | `[]` | 启用的分组 code（留空 = 仅 default），如 `cc-cheap`/`codex`/`aws-vip` |
 | `enabledModelIds` | `[]` | 只启用这些模型 id（留空 = 全部聊天模型） |
 | `refreshMinutes` | `30` | 模型目录刷新周期（分钟） |
-
-实现：`lib/client.js` 为 Lazy-CJS 工厂（`window.__ModuleLoader__.load`），
-经 `ctx.slots.inject('settings.section')` 注册页面、`settings.section.icon` 注册
-导航图标；配置读写走 `configForms` 服务的 `ConfigFormController`
-（`whileServed` 晚绑定宿主 namespace）。`test-client.mjs` 用 mock 平台模块
-单测注册与渲染全链路（18 项断言）。
 
 ## 注意
 
 - 模型调用直接走 `https://api.gptgod.online/v1`（openai-completions），
   计费落在你的 gptgod 账户积分上。
-- 本插件只读 App 的凭据与缓存文件，不写 App 数据目录（Keychain 的
-  refresh_token 轮换除外，这与 App 自身行为一致）。
-- God Agent App 未登录时插件无法工作（无凭据可复用）。
+- 插件独立登录态（`state.auth`）保存在 `~/.dsh/godagent-connect/state.json`（`0600`），与本机 God Agent 桌面端相互隔离；仅在未独立登录且回退使用桌面端凭据时才会更新 Keychain。
 
 ## 在 DSH 中安装（一句话）
 
@@ -122,33 +103,16 @@ curl -fsSL https://raw.githubusercontent.com/atorber/dsh-connect-godagent/main/i
 
 **方法一：git 依赖**
 
-在 profile 目录（`$DSH_HOME/profiles/web`，可用 `dsh web` 启动参数
-`--profile <name>` 指定其它 profile）执行：
-
 ```bash
 cd $DSH_HOME/profiles/web
-
-# 1. 把仓库装成 git 依赖
 dsh plugin --profile web add "git+https://github.com/atorber/dsh-connect-godagent.git"
-# （不用 dsh CLI 的话等价于：pnpm add "git+https://github.com/atorber/dsh-connect-godagent.git"）
-
-# 2. profile/package.json 的 dsh.profile.bundles 数组追加 "dsh-connect-godagent"
-# 3. profile/cordis.patch.yml 追加两行：
-#    - id: dsh-connect-godagent
-#      name: dsh-connect-godagent
-# 4. 重启 DSH
 ```
 
 > **务必写全 `git+https://` 前缀**。写成 `github:atorber/dsh-connect-godagent`
 > 短格式时 pnpm 会解析成 `git+ssh://git@github.com/...`，未配置 SSH key 的机器
 > 会报 `Permission denied (publickey)`。
 
-安装即生效，无需 pnpm approve-builds：本包没有任何 build 脚本，依赖全部由
-DSH 宿主提供（profile 树内的插件在加载时由 DSH Loader 把裸导入重路由到宿主
-DSH 自带副本，见下文「依赖策略」）。
-
 ### 方法二：clone + link:（本地开发推荐，源码改动即时生效）
-
 
 ```bash
 git clone https://github.com/atorber/dsh-connect-godagent.git /path/to/dsh-connect-godagent
@@ -160,23 +124,8 @@ git clone https://github.com/atorber/dsh-connect-godagent.git /path/to/dsh-conne
 # 重启 DSH
 ```
 
-link: 模式下依赖经 symlink 解析（目录里有 node_modules 时），源码改动无需重新
-拷贝，重启 DSH 即生效；方法一为纯快照安装，更新需重新 `pnpm add` 拉取。
+## 本地开发与测试
 
-两种方法安装后，GUI「设置 → God Agent」应出现本插件的配置卡片
-（启用开关 / 分组复选 / 模型白名单等）。
-
-## 本地开发 / 安装
-
-（开发期调试也可直接把仓库以 `link:` 依赖挂进 DSH profile，方法同上。）
-
-- **依赖策略：零自带副本**。`package.json` 不声明任何 DSH 公共包
-  （`@deepseek-ai/dsh-llm`、`@deepseek-ai/cordis`、`@earendil-works/pi-ai` 等）为
-  dependencies，只保留 peerDependencies 声明运行时契约；本地 `node_modules/` 里
-  这些包是**指向宿主 DSH 自带副本的 symlink**
-  （`ln -s <DSH>/node_modules/@deepseek-ai/dsh-llm node_modules/@deepseek-ai/`）。
-  Node 沿 realpath 解析后与宿主加载同一物理模块（单副本，require cache 同 key），
-  避免 DSH 升级后出现两份版本漂移的 dsh-llm/pi-ai 互相干扰。`.npmrc`
-  `auto-install-peers=false` 防止 pnpm 意外把 peer 拉成本地实体。
-  （cordis 服务访问仍需 `export const inject = ['llm']`。）
-- 冒烟测试：`node test-e2e.mjs [providerId] [modelId] [reasoningEffort]`。
+- 单测：`node test-auth.mjs && node test-client.mjs`
+- 端到端冒烟测试：`node test-e2e.mjs [providerId] [modelId] [reasoningEffort]`
+- **依赖策略：零自带副本**。`package.json` 不声明任何 DSH 公共包为 `dependencies`，只保留 `peerDependencies` 声明运行时契约；本地 `node_modules/` 里这些包是指向宿主 DSH 自带副本的 symlink，避免版本漂移冲突。
