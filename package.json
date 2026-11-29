@@ -1,6 +1,6 @@
 {
   "name": "dsh-connect-godagent",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "把本机登录的 God Agent 桌面 App（gptgod.online）模型接入 DSH：复用其会话凭据自动创建/复用 API Key，注册 OpenAI 兼容模型目录，展示分组倍率。",
   "type": "module",
   "main": "lib/index.js",
