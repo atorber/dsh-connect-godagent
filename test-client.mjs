@@ -249,6 +249,57 @@ const findNode = (node, pred) => {
   return null;
 };
 
+console.log('== 默认分组可取消勾选 ==');
+{
+  // 找到 code 对应的分组行里的复选框（行是 label，首个子节点是 input，第二个是 code 的 span）
+  const findGroupRow = (node, code) => findNode(node, (n) => {
+    if (n.type !== 'label' || !Array.isArray(n.children)) return false;
+    const spans = n.children.filter((c) => c?.$$el);
+    return spans.some((c) => Array.isArray(c.children) && c.children.includes(code));
+  });
+  const renderWith = async (value) => {
+    const scope = {
+      getSnapshot: () => ({ status: 'ready', value }),
+      subscribe: () => () => {},
+      mutate: async () => true,
+    };
+    hookStates = []; hookIndex = 0; pendingEffects.length = 0;
+    section.component({ settingsScope: scope, settingsMirror: mirrorInstance, label: 'God Agent' });
+    for (const fn of pendingEffects) fn();
+    await new Promise((r) => setImmediate(r));
+    hookIndex = 0; pendingEffects.length = 0;
+    return { scope, tree: section.component({ settingsScope: scope, settingsMirror: mirrorInstance, label: 'God Agent' }) };
+  };
+
+  const { tree } = await renderWith({ enabled: true, defaultGroup: true, enabledGroups: ['cc-cheap'], enabledModelIds: [], refreshMinutes: 30 });
+  const row = findGroupRow(tree, 'default');
+  const cb = row?.children?.find((c) => c?.$$el && c.type === 'input' && c.props?.type === 'checkbox');
+  ok(!!cb, '找到 default 分组复选框');
+  ok(cb && cb.props.disabled !== true, 'default 复选框不再禁用（可取消勾选）');
+  ok(cb && cb.props.checked === true, 'default 默认勾选');
+
+  // 旧配置：enabledGroups 里带 'default'（无 defaultGroup 字段）→ 仍显示为勾选
+  const legacy = await renderWith({ enabled: true, enabledGroups: ['default', 'cn'], enabledModelIds: [], refreshMinutes: 30 });
+  const legacyCb = findGroupRow(legacy.tree, 'default')?.children?.find((c) => c?.$$el && c.type === 'input' && c.props?.type === 'checkbox');
+  ok(legacyCb && legacyCb.props.checked === true, '旧配置 enabledGroups 含 default 时显示为已勾选');
+
+  // 取消勾选后保存：defaultGroup=false 且 enabledGroups 不再强制包含 default
+  const mutateCalls = [];
+  const { scope: scope2, tree: tree2 } = await renderWith({ enabled: true, defaultGroup: true, enabledGroups: ['cc-cheap'], enabledModelIds: [], refreshMinutes: 30 });
+  scope2.mutate = async (ops) => { mutateCalls.push(ops); return true; };
+  const cb2 = findGroupRow(tree2, 'default')?.children?.find((c) => c?.$$el && c.type === 'input' && c.props?.type === 'checkbox');
+  cb2.props.onChange({ target: { checked: false } });
+  hookIndex = 0; pendingEffects.length = 0;
+  const tree3 = section.component({ settingsScope: scope2, settingsMirror: mirrorInstance, label: 'God Agent' });
+  const saveBtn = findNode(tree3, (n) => n.type === 'button' && n.children.includes('保存'));
+  await saveBtn.props.onClick();
+  const ops = mutateCalls[0] ?? [];
+  const groupOp = ops.find((o) => o.path?.[0] === 'enabledGroups');
+  const defaultOp = ops.find((o) => o.path?.[0] === 'defaultGroup');
+  ok(defaultOp && defaultOp.value === false, '取消勾选后保存写入 defaultGroup=false');
+  ok(groupOp && !groupOp.value.includes('default') && groupOp.value.includes('cc-cheap'), 'enabledGroups 不再强制包含 default');
+}
+
 console.log('== 状态栏展示独立登录邮箱与积分 ==');
 {
   const prevFetch = globalThis.fetch;

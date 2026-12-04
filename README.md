@@ -32,7 +32,8 @@ gptgod 的模型按**分组**计费（倍率 0.01×–5× 不等），分组由�
   含 `name/multiplier/models/pricing/caps`；倍率会显示在 provider 名称上。
 - **非 default 分组的 `models` 清单即权威**（`/v1/models` 只反映 default 组的面），
   分组专属模型（如 codex 组的 `gpt-6-sol`）直接从清单注册。
-- `enabledGroups` 设置控制启用哪些分组（留空 = 仅 default，`default` 永远保留）；
+- `defaultGroup` 开关控制是否挂载默认分组（1×，默认开启，可在设置页取消勾选）；
+  `enabledGroups` 控制额外启用哪些具名分组；两者都不选时模型目录为空。
   `enabledModelIds` 白名单跨分组按裸模型 id 生效。
 
 ## 费率展示
@@ -64,7 +65,8 @@ provider 目录按倍率升序注册，搜索同名模型时回车直选最便�
 | --- | --- | --- |
 | `enabled` | `true` | 启用 God Agent (gptgod) 模型接入 |
 | `apiKey` | `''` | 可选 `sk-…` API Key（用于纯 API Key 免登录模式或覆盖 default 分组） |
-| `enabledGroups` | `[]` | 启用的分组 code（留空 = 仅 default），如 `cc-cheap`/`codex`/`aws-vip` |
+| `defaultGroup` | `true` | 是否挂载默认分组（1×）；可取消勾选 |
+| `enabledGroups` | `[]` | 额外启用的具名分组 code（不含 default），如 `cc-cheap`/`codex`/`aws-vip` |
 | `enabledModelIds` | `[]` | 只启用这些模型 id（留空 = 全部聊天模型） |
 | `refreshMinutes` | `30` | 模型目录刷新周期（分钟） |
 
