@@ -283,6 +283,28 @@ console.log('== 默认分组可取消勾选 ==');
   const legacyCb = findGroupRow(legacy.tree, 'default')?.children?.find((c) => c?.$$el && c.type === 'input' && c.props?.type === 'checkbox');
   ok(legacyCb && legacyCb.props.checked === true, '旧配置 enabledGroups 含 default 时显示为已勾选');
 
+  // 回归：旧配置（enabledGroups 仍含 'default'，无 defaultGroup 字段）点击取消 → 必须立刻显示为未勾选，
+  // 不能被 `enabledGroups.includes('default')` 兜底覆盖回 true。
+  {
+    const legacyScope = {
+      getSnapshot: () => ({ status: 'ready', value: { enabled: true, enabledGroups: ['default', 'cn-vip'], enabledModelIds: [], refreshMinutes: 30 } }),
+      subscribe: () => () => {},
+      mutate: async () => true,
+    };
+    hookStates = []; hookIndex = 0; pendingEffects.length = 0;
+    let t = section.component({ settingsScope: legacyScope, settingsMirror: mirrorInstance, label: 'God Agent' });
+    for (const fn of pendingEffects) fn();
+    await new Promise((r) => setImmediate(r));
+    hookIndex = 0; pendingEffects.length = 0;
+    t = section.component({ settingsScope: legacyScope, settingsMirror: mirrorInstance, label: 'God Agent' });
+    const cb = findGroupRow(t, 'default')?.children?.find((c) => c?.$$el && c.type === 'input' && c.props?.type === 'checkbox');
+    cb.props.onChange({ target: { checked: false } });
+    hookIndex = 0; pendingEffects.length = 0;
+    const after = section.component({ settingsScope: legacyScope, settingsMirror: mirrorInstance, label: 'God Agent' });
+    const cbAfter = findGroupRow(after, 'default')?.children?.find((c) => c?.$$el && c.type === 'input' && c.props?.type === 'checkbox');
+    ok(cbAfter && cbAfter.props.checked === false, '旧配置含残留 default 时，取消勾选立即生效（不再被兜底覆盖）');
+  }
+
   // 取消勾选后保存：defaultGroup=false 且 enabledGroups 不再强制包含 default
   const mutateCalls = [];
   const { scope: scope2, tree: tree2 } = await renderWith({ enabled: true, defaultGroup: true, enabledGroups: ['cc-cheap'], enabledModelIds: [], refreshMinutes: 30 });
