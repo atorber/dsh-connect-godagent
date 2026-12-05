@@ -27,6 +27,7 @@ globalThis.fetch = async (url) => {
 };
 
 const live = new Set();
+let liveAdapter;
 let releases = [];
 const makeCtx = (routes) => ({
   fiber: { entry: { options: { id: 'dsh-connect-godagent' } } },
@@ -45,6 +46,7 @@ const makeCtx = (routes) => ({
   },
   llm: {
     registerAdapter: (providers, adapter) => {
+      liveAdapter = adapter;
       for (const p of providers) {
         if (live.has(p)) { const e = new Error(`an adapter for provider "${p}" is already registered`); e.code='DUPLICATE_ADAPTER'; throw e; }
         // 真实 PiAiAdapter 用 profiles 表当身份表：注册一个没有 profile 的 provider，
@@ -82,6 +84,9 @@ await apply(makeCtx(), noDefault);
 console.log('  registered =', [...live]);
 ok(!live.has('godagent'), '未注册没有 profile 的 godagent');
 ok(live.has('godagent:cc-cheap'), '注册了 godagent:cc-cheap');
+const target = liveAdapter.imageRequestTarget('godagent:cc-cheap', 'claude-opus-4-6', { width: 640, height: 480 });
+ok(target.width === 640 && target.height === 480 && Number.isSafeInteger(target.maxImageBytes) && target.maxImageBytes > 0,
+  '有效原图得到有效的请求尺寸和字节预算', JSON.stringify(target));
 await unload();
 ok(live.size === 0, '卸载后无残留', `left=${[...live]}`);
 
