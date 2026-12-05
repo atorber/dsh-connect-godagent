@@ -36,7 +36,7 @@ jobs:
           fi
 
       - name: 单测
-        run: node test-auth.mjs && node test-client.mjs
+        run: node test-auth.mjs && node test-client.mjs && node test-reload.mjs
 
       - name: 发布
         run: npm publish --provenance --access public
