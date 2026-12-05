@@ -1,13 +1,26 @@
 // 重载安全 + route 身份测试（完全离线）：stub globalThis.fetch，强制走真实的注册路径。
-import { Config, apply } from './lib/index.js';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const home = await mkdtemp(join(tmpdir(), 'godagent-reload-'));
+process.env.HOME = process.env.USERPROFILE = home;
+const { Config, apply } = await import('./lib/index.js');
+const { saveState, ROUTES } = await import('./lib/auth-core.js');
 
 const json = (data) => new Response(JSON.stringify(data), { status: 200, headers: { 'content-type': 'application/json' } });
+let groupsCalls = 0;
+let newGroupAvailable = false;
 globalThis.fetch = async (url) => {
   const u = String(url);
-  if (u.includes('/god-agent/groups')) return json({ code: 0, data: [
-    { code: 'default', name: '默认分组', multiplier: 1, models: ['*'], is_default: true },
-    { code: 'cc-cheap', name: '青春版', multiplier: 0.4, models: ['claude-opus-4-6'] },
-  ] });
+  if (u.includes('/god-agent/groups')) {
+    groupsCalls++;
+    return json({ code: 0, data: [
+      { code: 'default', name: '默认分组', multiplier: 1, models: ['*'], is_default: true },
+      { code: 'cc-cheap', name: '青春版', multiplier: 0.4, models: ['claude-opus-4-6'] },
+      ...(newGroupAvailable ? [{ code: 'codex-cheap', models: ['gpt-5.4'] }] : []),
+    ] });
+  }
   if (u.includes('/device/token')) return json({ code: 0, data: { token: 'gat-test', expires_in: 43200 } });
   if (u.includes('/v1/models')) return json({ object: 'list', data: [{ id: 'claude-haiku-4-5-20251001' }] });
   return json({ code: 0, data: {} });
@@ -15,12 +28,21 @@ globalThis.fetch = async (url) => {
 
 const live = new Set();
 let releases = [];
-const makeCtx = () => ({
+const makeCtx = (routes) => ({
   fiber: { entry: { options: { id: 'dsh-connect-godagent' } } },
   logger: { info(){}, warn(){}, debug(){}, error(){} },
   effect: (setup, label) => { const d = setup(); releases.push({ label, d }); return d; },
   on: (event) => { if (event === 'dispose') return () => {}; throw new Error(`unexpected ctx.on(${event})`); },
-  inject: () => {},
+  inject: (_, setup) => {
+    if (!routes) return;
+    setup({
+      effect: (fn, label) => releases.push({ label, d: fn() }),
+      webServer: { register: ({ path, handler }) => {
+        routes.set(path, handler);
+        return () => routes.delete(path);
+      } },
+    });
+  },
   llm: {
     registerAdapter: (providers, adapter) => {
       for (const p of providers) {
@@ -47,6 +69,11 @@ const ok = (cond, label, extra = '') => {
 const unload = async () => {
   for (const { d } of releases.splice(0).reverse()) { try { await d?.(); } catch {} }
 };
+
+await saveState({ apiKeys: {
+  'cc-cheap': { key: 'sk-test-cc' },
+  'codex-cheap': { key: 'sk-test-codex' },
+} });
 
 // ── 用例 1：default 分组关闭时，不能注册没有 profile 的 "godagent" route ──
 console.log('case 1 · defaultGroup=false, enabledGroups=[cc-cheap]');
@@ -81,5 +108,22 @@ await apply(makeCtx(), none);
 ok(live.size === 0, '未注册任何 route', `got=${[...live]}`);
 await unload();
 
+console.log('case 4 · 保存群组选择时绕过仍有效的旧缓存');
+const routes = new Map();
+const selection = Config({ enabled: true, defaultGroup: false, enabledGroups: ['cc-cheap'], apiKey: 'sk-test-offline' });
+await apply(makeCtx(routes), selection);
+const callsBeforeSave = groupsCalls;
+selection.enabledGroups = ['codex-cheap'];
+newGroupAvailable = true;
+let payload;
+await routes.get(ROUTES.refresh)({ method: 'POST', headers: { host: 'localhost' } }, {
+  writeHead() {}, end(text) { payload = JSON.parse(text); },
+});
+ok(groupsCalls === callsBeforeSave + 1, '保存后重新拉取分组清单');
+ok(payload?.ok && live.has('godagent:codex-cheap'), '注册新分组', `got=${[...live]}`);
+ok(!live.has('godagent:cc-cheap'), '注销取消勾选的分组');
+await unload();
+
+await rm(home, { recursive: true, force: true });
 console.log(failed === 0 ? '\n全部通过' : `\n${failed} 项失败`);
 process.exit(failed === 0 ? 0 : 1);
