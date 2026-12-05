@@ -48,13 +48,13 @@ const unload = async () => {
   for (const { d } of releases.splice(0).reverse()) { try { await d?.(); } catch {} }
 };
 
-// ── 用例 1：default 关闭、只开 cc-cheap → 仍注册单一平铺 route "godagent" ──
+// ── 用例 1：default 分组关闭时，不能注册没有 profile 的 "godagent" route ──
 console.log('case 1 · defaultGroup=false, enabledGroups=[cc-cheap]');
 const noDefault = Config({ enabled: true, defaultGroup: false, enabledGroups: ['cc-cheap'], apiKey: 'sk-test-offline' });
 await apply(makeCtx(), noDefault);
 console.log('  registered =', [...live]);
-ok(live.has('godagent'), '平铺 route godagent 已注册');
-ok(!live.has('godagent:cc-cheap'), '不再注册分组子 route');
+ok(!live.has('godagent'), '未注册没有 profile 的 godagent');
+ok(live.has('godagent:cc-cheap'), '注册了 godagent:cc-cheap');
 await unload();
 ok(live.size === 0, '卸载后无残留', `left=${[...live]}`);
 
@@ -62,7 +62,7 @@ ok(live.size === 0, '卸载后无残留', `left=${[...live]}`);
 console.log('case 2 · reload safety, defaultGroup=true + cc-cheap');
 const withDefault = Config({ enabled: true, defaultGroup: true, enabledGroups: ['cc-cheap'], apiKey: 'sk-test-offline' });
 await apply(makeCtx(), withDefault);
-ok(live.has('godagent') && !live.has('godagent:cc-cheap'), '单一平铺 route', `got=${[...live]}`);
+ok(live.has('godagent') && live.has('godagent:cc-cheap'), '两个 route 都在', `got=${[...live]}`);
 await unload();
 ok(live.size === 0, '卸载后无残留', `left=${[...live]}`);
 try {
