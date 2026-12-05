@@ -83,18 +83,7 @@ gptgod 的模型按**分组**计费（倍率 0.01×–5× 不等），分组由�
 
 ## 在 DSH 中安装（一句话）
 
-**npm 包（推荐）**——预构建产物，一条命令、无需 allowBuilds 授权：
-
-```bash
-dsh plugin --profile web add dsh-connect-godagent
-```
-
-也可以对 DSH 助手说这一句，让它代劳：
-
-> 安装 dsh-connect-godagent 插件，仓库地址 https://github.com/atorber/dsh-connect-godagent
-
-助手只需要执行**一条命令**（脚本自动完成：git 依赖安装 + bundles 注册 +
-patch 挂载条目，幂等可重复执行）：
+**一键安装脚本（推荐）**——自动完成依赖安装、bundles 注册与 patch 挂载，幂等可重复执行：
 
 ```bash
 # 国内网络优先（raw.githubusercontent.com 常被阻断，gcore CDN 实测可用）：
@@ -102,6 +91,10 @@ curl -fsSL https://gcore.jsdelivr.net/gh/atorber/dsh-connect-godagent@main/insta
 # 或 GitHub 源：
 curl -fsSL https://raw.githubusercontent.com/atorber/dsh-connect-godagent/main/install.sh | bash
 ```
+
+也可以对 DSH 助手说这一句，让它代劳：
+
+> 安装 dsh-connect-godagent 插件，仓库地址 https://github.com/atorber/dsh-connect-godagent
 
 - 默认装到 `web` profile；其它 profile 在后面加参数：`… | bash -s -- <profile名>`
 - 完成后**重启 DSH**（`dsh web`）生效；GUI「设置 → God Agent」出现配置卡片
