@@ -21,17 +21,19 @@
 
 ## 分组（多倍率）
 
-gptgod 的模型按**分组**计费（倍率 0.01×–5× 不等），分组由请求携带的令牌（`gat-` / `sk-`）绑定。插件为每个启用分组自动签发对应分组令牌并注册为独立 provider：
+gptgod 的模型按**分组**计费（倍率 0.01×–5× 不等），分组由请求携带的令牌（`gat-` / `sk-`）绑定。
+**模型选择与内置 provider 一致：直接平铺选择模型，不需要先选分组。**插件为每个启用分组自动签发对应分组令牌，全部分组的模型去重后合并进单一 `godagent` provider：
 
 | provider id | 说明 |
 | --- | --- |
-| `godagent` | default 分组（1×，账户级模型目录） |
-| `godagent:<分组code>` | 其他分组，如 `godagent:cc-cheap`（0.4×）、`godagent:codex`（0.3×） |
+| `godagent` | 全部启用分组的模型并集（同名模型自动路由到**计费最低**的分组） |
 
 - 分组清单来自公开接口 `GET /api/god-agent/groups?caps=1`（缓存 6h），
-  含 `name/multiplier/models/pricing/caps`；倍率会显示在 provider 名称上。
+  含 `name/multiplier/models/pricing/caps`。
 - **非 default 分组的 `models` 清单即权威**（`/v1/models` 只反映 default 组的面），
   分组专属模型（如 codex 组的 `gpt-6-sol`）直接从清单注册。
+- 同名模型在多个启用分组中出现时，按 `input_price × 分组倍率` 自动挑计费最低的分组
+  路由（倍率只用于挑路由；展示价仍按接口原样，见下节）。
 - `defaultGroup` 开关控制是否挂载默认分组（1×，默认开启，可在设置页取消勾选）；
   `enabledGroups` 控制额外启用哪些具名分组；两者都不选时模型目录为空。
   `enabledModelIds` 白名单跨分组按裸模型 id 生效。
@@ -43,15 +45,13 @@ gptgod 的模型按**分组**计费（倍率 0.01×–5× 不等），分组由�
 
 | 计费类型 | 显示 | 说明 |
 | --- | --- | --- |
-| `official` | `deepseek-v4.1-flash · ¥3/¥12` | 接口 `input_price`/`output_price` 原样展示：**人民币元 / 百万 token**（输入/输出）；cost 字段同步用原值 |
+| `official` | `deepseek-v4.1-flash · $3/$12` | 接口 `input_price`/`output_price` 原样展示：**USD / 百万 token**（输入/输出）；cost 字段同步用原值 |
 | `times` | `Doubao-1.5-lite-32k · 20积分/次` | 按次计费（`price_unit==="second"` 时显示 `积分/秒`） |
 | `token` | `gemini-2.5-pro-preview-06-05 · 0.1积分/tok` | 按 token 计费（`output_price>0` 时显示输入/输出两值） |
 | `characters` | `· 按字符` | 按字符计费 |
 
 价格全部取自公开接口 `GET /api/god-agent/groups?caps=1` 返回的
-`pricing` + `multiplier`；分组倍率另显示在 provider 名称上
-（如 `God Agent (gptgod) · 国产模型 (0.6×)`）。
-provider 目录按倍率升序注册，搜索同名模型时回车直选最便宜分组。
+`pricing` 原值；同名模型取计费最低分组的价。
 
 **关于计价展示**：插件**不做任何换算**——展示价严格取接口返回原值，
 不乘分组倍率、不乘账号倍率（`pricing_config.price_multiplier`）、不做积分↔元折算。

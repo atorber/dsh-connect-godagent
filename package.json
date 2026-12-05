@@ -1,6 +1,6 @@
 {
   "name": "dsh-connect-godagent",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "把 God Agent (gptgod.online) 模型接入 DSH，可独立登录运行（扫码/网页短码/邮箱密码/API Key），按分组注册 OpenAI 兼容模型目录并展示倍率，无需依赖桌面端。",
   "type": "module",
   "main": "lib/index.js",
