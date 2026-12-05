@@ -38,7 +38,9 @@ const ctx = {
         if (live.has(p)) throw new Error(`an adapter for provider "${p}" is already registered`);
         // 真实 PiAiAdapter 用 profiles 表当身份表：注册没有 profile 的 provider，
         // 模型选择器会报 `pi-ai adapter does not own provider "<id>"`。
-        if (!adapter.profiles().has(p)) throw new Error(`pi-ai adapter does not own provider "${p}"`);
+        // 真实 PiAiAdapter 没有公开 profiles()，冒烟环境能拿到时才做身份校验。
+        const owned = typeof adapter.profiles === 'function' ? adapter.profiles() : null;
+        if (owned && !owned.has(p)) throw new Error(`pi-ai adapter does not own provider "${p}"`);
         live.set(p, 'registered');
       }
       console.log('[registerAdapter]', providers.join(', '));
@@ -65,7 +67,8 @@ await apply(ctx, config);
 // discovery 按 provider 查询
 for (const p of ['godagent', 'godagent:cc-cheap', 'godagent:codex']) {
   const list = await globalThis.__discovery({ provider: p });
-  console.log(`[discovery] ${p}: ${list.length} models, e.g. ${list.slice(0, 4).map((m) => m.id).join(', ')}`);
+  console.log(`[discovery] ${p}: ${list.length} models`);
+  for (const m of list.slice(0, 3)) console.log(`    · ${m.name}`);
 }
 
 // 真实流式对话（走指定分组）

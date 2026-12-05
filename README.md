@@ -43,15 +43,23 @@ gptgod 的模型按**分组**计费（倍率 0.01×–5× 不等），分组由�
 
 | 计费类型 | 显示 | 说明 |
 | --- | --- | --- |
-| `official` | `claude-opus-5 · $2/$10` (cc-cheap 0.4×) | 接口官方美元价 × 分组倍率 = 实际美元/百万 token（输入/输出）；cost 字段同步用折算后实际价，供宿主成本统计 |
-| `times` | `claude-haiku-4-5-20251001 · 100分/次` | 积分/次 × 倍率（按秒的显示 `分/秒`） |
-| `token` | `gemini-3-pro · 0.02/0分/M` | 积分计价 × 倍率（非美元） |
+| `official` | `deepseek-v4.1-flash · ¥2.7/¥10.8` (cn 0.6×) | 接口 `input_price`/`output_price` × 分组倍率 × 账号倍率 = **人民币元 / 百万 token**（输入/输出）；cost 字段同步用折算后金额 |
+| `times` | `claude-haiku-4-5-20251001 · 100积分/次` | 积分/次 × 分组倍率（按秒的显示 `积分/秒`） |
+| `token` | `gemini-3-pro · 0.02/0积分/M` | 积分计价 × 分组倍率 |
 | `characters` | `· 按字符` | 按字符计费 |
 
 价格全部取自公开接口 `GET /api/god-agent/groups?caps=1` 返回的
-`pricing` + `multiplier` 并直接相乘，展示的就是该分组的实际费率；
-分组倍率另显示在 provider 名称上（如 `God Agent · ClaudeCode 青春版 (0.4×)`）。
+`pricing` + `multiplier`；分组倍率另显示在 provider 名称上
+（如 `God Agent (gptgod) · 国产模型 (0.6×)`）。
 provider 目录按倍率升序注册，搜索同名模型时回车直选最便宜分组。
+
+**关于币种**：gptgod 的 `official` 价单位是**人民币元 / 百万 token**，
+不是美元——账户 `pricing_config.usd_to_cny_rate` 恒为 `1`（不做美元换算），
+且 `official` 价与国产模型官方人民币价一致（如 `deepseek-ai/DeepSeek-V3.1` = 4/12 元）。
+实测校准：1058 prompt tokens × 3 元/M × 分组 0.6 × 账号 1.5 = 0.00288 元
+→ 账户实扣 **58 积分**，即 `1 元 = 20000 积分`。
+账号级 `price_multiplier`（`pricing_config.price_multiplier`，实测 1.5）
+会在分组倍率之外再乘一次，展示价已包含它，所以看到的就是实际要付的金额。
 
 ## 设置项
 
