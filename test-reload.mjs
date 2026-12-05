@@ -1,4 +1,4 @@
-// 重载安全测试（完全离线）：stub globalThis.fetch，强制走真实的注册路径。
+// 重载安全 + route 身份测试（完全离线）：stub globalThis.fetch，强制走真实的注册路径。
 import { Config, apply } from './lib/index.js';
 
 const json = (data) => new Response(JSON.stringify(data), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -14,7 +14,7 @@ globalThis.fetch = async (url) => {
 };
 
 const live = new Set();
-const releases = [];
+let releases = [];
 const makeCtx = () => ({
   fiber: { entry: { options: { id: 'dsh-connect-godagent' } } },
   logger: { info(){}, warn(){}, debug(){}, error(){} },
@@ -22,9 +22,14 @@ const makeCtx = () => ({
   on: (event) => { if (event === 'dispose') return () => {}; throw new Error(`unexpected ctx.on(${event})`); },
   inject: () => {},
   llm: {
-    registerAdapter: (providers) => {
+    registerAdapter: (providers, adapter) => {
       for (const p of providers) {
         if (live.has(p)) { const e = new Error(`an adapter for provider "${p}" is already registered`); e.code='DUPLICATE_ADAPTER'; throw e; }
+        // 真实 PiAiAdapter 用 profiles 表当身份表：注册一个没有 profile 的 provider，
+        // 模型选择器就会报 `pi-ai adapter does not own provider "<id>"`。
+        if (adapter && typeof adapter.profiles === 'function' && !adapter.profiles().has(p)) {
+          const e = new Error(`pi-ai adapter does not own provider "${p}"`); e.code='NO_ADAPTER'; throw e;
+        }
         live.add(p);
       }
       return () => { for (const p of providers) live.delete(p); };
@@ -34,13 +39,47 @@ const makeCtx = () => ({
   },
 });
 
-const config = Config({ enabled: true, defaultGroup: true, enabledGroups: ['cc-cheap'] });
-await apply(makeCtx(), config);
-console.log('phase1 registered =', [...live]);
-if (!live.has('godagent')) throw new Error('前置条件失败：测试未走到注册路径');
-for (const { d } of releases.splice(0).reverse()) { try { await d?.(); } catch (e) { console.log('dispose err', e.message); } }
-console.log('after unload  =', [...live], live.size === 0 ? '✓ 无残留' : '✗ 有残留');
-await apply(makeCtx(), config);   // 同一模块实例再次 apply，模拟 DSH 重载
-console.log('phase2 re-apply OK, registered =', [...live]);
-for (const { d } of releases.splice(0).reverse()) { try { await d?.(); } catch {} }
-console.log('final =', [...live]);
+let failed = 0;
+const ok = (cond, label, extra = '') => {
+  if (cond) console.log(`  ✓ ${label}`);
+  else { failed += 1; console.log(`  ✗ ${label} ${extra}`); }
+};
+const unload = async () => {
+  for (const { d } of releases.splice(0).reverse()) { try { await d?.(); } catch {} }
+};
+
+// ── 用例 1：default 分组关闭时，不能注册没有 profile 的 "godagent" route ──
+console.log('case 1 · defaultGroup=false, enabledGroups=[cc-cheap]');
+const noDefault = Config({ enabled: true, defaultGroup: false, enabledGroups: ['cc-cheap'], apiKey: 'sk-test-offline' });
+await apply(makeCtx(), noDefault);
+console.log('  registered =', [...live]);
+ok(!live.has('godagent'), '未注册没有 profile 的 godagent');
+ok(live.has('godagent:cc-cheap'), '注册了 godagent:cc-cheap');
+await unload();
+ok(live.size === 0, '卸载后无残留', `left=${[...live]}`);
+
+// ── 用例 2：重载不再报 already registered ──
+console.log('case 2 · reload safety, defaultGroup=true + cc-cheap');
+const withDefault = Config({ enabled: true, defaultGroup: true, enabledGroups: ['cc-cheap'], apiKey: 'sk-test-offline' });
+await apply(makeCtx(), withDefault);
+ok(live.has('godagent') && live.has('godagent:cc-cheap'), '两个 route 都在', `got=${[...live]}`);
+await unload();
+ok(live.size === 0, '卸载后无残留', `left=${[...live]}`);
+try {
+  await apply(makeCtx(), withDefault);   // 同一模块实例再次 apply，模拟 DSH 重载
+  ok(true, '重新 apply 不抛 already registered');
+} catch (error) {
+  ok(false, '重新 apply 不抛 already registered', error.message);
+}
+await unload();
+ok(live.size === 0, '二次卸载后无残留', `left=${[...live]}`);
+
+// ── 用例 3：所有分组关闭时不注册任何 route（否则同样报 does not own provider）──
+console.log('case 3 · 全部分组关闭');
+const none = Config({ enabled: true, defaultGroup: false, enabledGroups: [], apiKey: 'sk-test-offline' });
+await apply(makeCtx(), none);
+ok(live.size === 0, '未注册任何 route', `got=${[...live]}`);
+await unload();
+
+console.log(failed === 0 ? '\n全部通过' : `\n${failed} 项失败`);
+process.exit(failed === 0 ? 0 : 1);

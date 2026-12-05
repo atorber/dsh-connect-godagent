@@ -36,6 +36,9 @@ const ctx = {
     registerAdapter: (providers, adapter) => {
       for (const p of providers) {
         if (live.has(p)) throw new Error(`an adapter for provider "${p}" is already registered`);
+        // 真实 PiAiAdapter 用 profiles 表当身份表：注册没有 profile 的 provider，
+        // 模型选择器会报 `pi-ai adapter does not own provider "<id>"`。
+        if (!adapter.profiles().has(p)) throw new Error(`pi-ai adapter does not own provider "${p}"`);
         live.set(p, 'registered');
       }
       console.log('[registerAdapter]', providers.join(', '));
