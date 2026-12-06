@@ -37,6 +37,9 @@
     "@earendil-works/pi-ai": ">=1.5.2",
     "@deepseek-ai/schemastery": ">=3.19.0"
   },
+  "devDependencies": {
+    "@deepseek-ai/schemastery": "3.19.0"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/atorber/dsh-connect-godagent.git"

@@ -1,7 +1,23 @@
 // 重载安全 + route 身份测试（完全离线）：stub globalThis.fetch，强制走真实的注册路径。
+// lib/index.js 会导入 DSH 宿主提供的包；解析不到时回退到 test-reload.stubs.mjs（见该文件说明）。
 import { mkdtemp, rm } from 'node:fs/promises';
+import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const HOST_PACKAGE_RE = /^@(deepseek-ai\/dsh-llm(-pi-ai)?|earendil-works\/pi-ai)(\/|$)/;
+const STUB_URL = pathToFileURL(join(import.meta.dirname, 'test-reload.stubs.mjs')).href;
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    try {
+      return nextResolve(specifier, context);
+    } catch (error) {
+      if (HOST_PACKAGE_RE.test(specifier)) return { url: STUB_URL, format: 'module', shortCircuit: true };
+      throw error;
+    }
+  },
+});
 
 const home = await mkdtemp(join(tmpdir(), 'godagent-reload-'));
 process.env.HOME = process.env.USERPROFILE = home;
@@ -84,9 +100,13 @@ await apply(makeCtx(), noDefault);
 console.log('  registered =', [...live]);
 ok(!live.has('godagent'), '未注册没有 profile 的 godagent');
 ok(live.has('godagent:cc-cheap'), '注册了 godagent:cc-cheap');
-const target = liveAdapter.imageRequestTarget('godagent:cc-cheap', 'claude-opus-4-6', { width: 640, height: 480 });
-ok(target.width === 640 && target.height === 480 && Number.isSafeInteger(target.maxImageBytes) && target.maxImageBytes > 0,
-  '有效原图得到有效的请求尺寸和字节预算', JSON.stringify(target));
+if (liveAdapter.constructor.isTestStub) {
+  console.log('  （宿主适配器为桩，跳过图片请求目标断言）');
+} else {
+  const target = liveAdapter.imageRequestTarget('godagent:cc-cheap', 'claude-opus-4-6', { width: 640, height: 480 });
+  ok(target.width === 640 && target.height === 480 && Number.isSafeInteger(target.maxImageBytes) && target.maxImageBytes > 0,
+    '有效原图得到有效的请求尺寸和字节预算', JSON.stringify(target));
+}
 await unload();
 ok(live.size === 0, '卸载后无残留', `left=${[...live]}`);
 
