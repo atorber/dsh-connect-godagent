@@ -1,3 +1,5 @@
+# id 保持为 dsh-connect-godagent：设置命名空间与用户已有的配置都按 id 关联，不随包名变化。
+# name 是 cordis loader 导入的包名，必须与 package.json 的 name（npm 包名）一致。
 - insert:
     - id: dsh-connect-godagent
-      name: dsh-connect-godagent
+      name: '@atorber/dsh-connect-godagent'

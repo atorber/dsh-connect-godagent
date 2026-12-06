@@ -53,7 +53,7 @@ const source = nodeFs.readFileSync(new URL('./lib/client.js', import.meta.url), 
 vm.runInThisContext(source, { filename: 'lib/client.js' });
 
 console.log('== 工厂 ==');
-ok(registered.includes('dsh-connect-godagent'), 'ModuleLoader.load 以包名注册');
+ok(registered.includes('@atorber/dsh-connect-godagent'), 'ModuleLoader.load 以包名 @atorber/dsh-connect-godagent 注册');
 ok(typeof factoryRequire === 'function', 'factory 收到 require');
 
 // ---- mock ctx：slots + configForms ----

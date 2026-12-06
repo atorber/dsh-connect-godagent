@@ -1,8 +1,10 @@
 name: Publish to npm
 
 # 打 v* 标签或手动触发：校验 tag 与 package.json 版本一致 → 跑单测 → 发布 npm。
+# 发布的是作用域包 @atorber/dsh-connect-godagent（--access public），包名取自 package.json。
 # 前置一次性配置：仓库 Settings → Secrets and variables → Actions 添加 NPM_TOKEN
-# （npmjs.com → Access Tokens → Generate New Token，选 publish 权限），或：
+# （npmjs.com → Access Tokens → Generate New Token，选 publish 权限，且必须覆盖
+#   @atorber 作用域），或：
 #   gh secret set NPM_TOKEN -R atorber/dsh-connect-godagent
 # --provenance 需要 id-token: write，发布后包页面会显示 "Published via GitHub Actions" 徽标。
 
