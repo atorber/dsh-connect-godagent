@@ -2,4 +2,4 @@
 # name 是 cordis loader 导入的包名，必须与 package.json 的 name（npm 包名）一致。
 - insert:
     - id: dsh-connect-godagent
-      name: '@atorber/dsh-connect-godagent'
+      name: '@dsh-pro/dsh-connect-godagent'

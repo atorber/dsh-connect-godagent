@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# @atorber/dsh-connect-godagent 一键安装脚本
+# @dsh-pro/dsh-connect-godagent 一键安装脚本
 #
 # 用法（任选其一，[profile] 默认 web）：
 #   curl -fsSL https://raw.githubusercontent.com/atorber/dsh-connect-godagent/main/install.sh | bash -s -- [profile]
@@ -11,7 +11,7 @@
 set -euo pipefail
 
 PLUGIN_ID="dsh-connect-godagent"       # loader 条目 id：设置命名空间与用户配置按它关联，保持不变
-PKG="@atorber/dsh-connect-godagent"    # npm 包名 = cordis loader 导入的 name
+PKG="@dsh-pro/dsh-connect-godagent"    # npm 包名 = cordis loader 导入的 name
 LEGACY_PKG="dsh-connect-godagent"      # 0.2.0 及之前的旧包名
 REPO_URL="https://github.com/atorber/dsh-connect-godagent.git"
 
@@ -51,7 +51,7 @@ fi
 # 2) dsh.profile.bundles：旧包名换成新包名（幂等）
 node - <<'EOF'
 const fs = require("fs");
-const PKG = "@atorber/dsh-connect-godagent", LEGACY = "dsh-connect-godagent";
+const PKG = "@dsh-pro/dsh-connect-godagent", LEGACY = "dsh-connect-godagent";
 const p = JSON.parse(fs.readFileSync("package.json", "utf8"));
 p.dsh = p.dsh || {}; p.dsh.profile = p.dsh.profile || {};
 const bundles = (p.dsh.profile.bundles = p.dsh.profile.bundles || []);
@@ -71,7 +71,7 @@ EOF
 # 3) cordis.patch.yml 挂载条目（幂等）：缺则追加，旧包名则改名
 node - <<'EOF'
 const fs = require("fs");
-const ID = "dsh-connect-godagent", PKG = "@atorber/dsh-connect-godagent";
+const ID = "dsh-connect-godagent", PKG = "@dsh-pro/dsh-connect-godagent";
 const file = "cordis.patch.yml";
 const text = fs.readFileSync(file, "utf8");
 const lines = text.split("\n");

@@ -1,6 +1,6 @@
-# @atorber/dsh-connect-godagent
+# @dsh-pro/dsh-connect-godagent
 
-- npm 包名：`@atorber/dsh-connect-godagent`（自 0.2.2 起；旧包名 `dsh-connect-godagent` 停更于 0.2.0）。
+- npm 包名：`@dsh-pro/dsh-connect-godagent`（自 0.2.2 起；旧包名 `dsh-connect-godagent` 停更于 0.2.0）。
 - 插件在 DSH 中的条目 id 仍是 `dsh-connect-godagent`，已有配置无需迁移。
 
 把 [God Agent / gptgod](https://gptgod.online) 的聊天模型接入 DSH——**可完全脱离 God Agent 桌面端独立运行（跨 macOS / Linux / Windows）**，也支持在未独立登录时自动复用本机 God Agent 桌面端登录态。
@@ -109,14 +109,14 @@ curl -fsSL https://raw.githubusercontent.com/atorber/dsh-connect-godagent/main/i
 ```bash
 cd $DSH_HOME/profiles/web
 # npm 包：
-dsh plugin --profile web add @atorber/dsh-connect-godagent
+dsh plugin --profile web add @dsh-pro/dsh-connect-godagent
 # 或 git 仓库：
 dsh plugin --profile web add "git+https://github.com/atorber/dsh-connect-godagent.git"
 ```
 
 装完依赖后，还需要在 profile 的 `package.json` 的 `dsh.profile.bundles` 中加入
-`@atorber/dsh-connect-godagent`，并在 `cordis.patch.yml` 中挂载条目
-（`id: dsh-connect-godagent`、`name: @atorber/dsh-connect-godagent`）。
+`@dsh-pro/dsh-connect-godagent`，并在 `cordis.patch.yml` 中挂载条目
+（`id: dsh-connect-godagent`、`name: @dsh-pro/dsh-connect-godagent`）。
 这两步一键脚本会自动完成。
 
 > **务必写全 `git+https://` 前缀**。写成 `github:atorber/dsh-connect-godagent`
@@ -129,9 +129,9 @@ dsh plugin --profile web add "git+https://github.com/atorber/dsh-connect-godagen
 git clone https://github.com/atorber/dsh-connect-godagent.git /path/to/dsh-connect-godagent
 
 # profile: $DSH_HOME/profiles/web/package.json
-"@atorber/dsh-connect-godagent": "link:/path/to/dsh-connect-godagent"
-# dsh.profile.bundles 追加 "@atorber/dsh-connect-godagent"
-# cordis.patch.yml 追加 `- id: dsh-connect-godagent / name: @atorber/dsh-connect-godagent`
+"@dsh-pro/dsh-connect-godagent": "link:/path/to/dsh-connect-godagent"
+# dsh.profile.bundles 追加 "@dsh-pro/dsh-connect-godagent"
+# cordis.patch.yml 追加 `- id: dsh-connect-godagent / name: @dsh-pro/dsh-connect-godagent`
 # 重启 DSH
 ```
 
