@@ -538,5 +538,75 @@ console.log('== 保存配置触发 /catalog/refresh ==');
   }
 }
 
+console.log('== 按分组勾选模型：展开、取消一个、清空后保存 ==');
+{
+  const prevFetch = globalThis.fetch;
+  // 状态接口直接给出 cc-cheap 的可选模型清单（具名分组的 models 列表）。
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/plugins/dsh-connect-godagent/status')) {
+      // 状态接口的响应体本身就是插件状态对象（groups 与 authMode 同级）。
+      return { ok: true, status: 200, json: async () => ({ ok: true, authMode: 'apikey', account: null, groups: [
+        { code: 'cc-cheap', name: 'ClaudeCode 青春版', multiplier: 0.4, models: ['claude-a', 'claude-b', 'claude-c'], modelListAvailable: true },
+      ] }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ code: 0, data: [] }) };
+  };
+  try {
+    const mutateCalls = [];
+    const modelScope = {
+      getSnapshot: () => ({ status: 'ready', value: { enabled: true, defaultGroup: false, enabledGroups: ['cc-cheap'], enabledModelIds: [], enabledModelsByGroup: {}, refreshMinutes: 30 } }),
+      subscribe: () => () => {},
+      mutate: async (ops) => { mutateCalls.push(ops); return true; },
+    };
+    const rerender = () => { hookIndex = 0; pendingEffects.length = 0; return section.component({ settingsScope: modelScope, settingsMirror: mirrorInstance, label: 'God Agent' }); };
+    hookStates = []; hookIndex = 0; pendingEffects.length = 0;
+    rerender();
+    for (const fn of pendingEffects) fn();
+    await new Promise((r) => setImmediate(r));
+    let t = rerender();
+    const pickBtn = findNode(t, (n) => n.type === 'button' && n.children.includes('选择模型'));
+    ok(!!pickBtn, '分组行提供“选择模型”按钮');
+    pickBtn.props.onClick();
+    t = rerender();
+    // 模型行 = label[checkbox, span(title=模型 id)]
+    const modelBoxes = (tree) => {
+      const boxes = [];
+      (function walk(node) {
+        if (!node || typeof node !== 'object') return;
+        if (node.$$el) {
+          const [input, label] = node.children;
+          if (node.type === 'label' && input?.$$el && input.type === 'input' && input.props?.type === 'checkbox' && label?.props?.title) boxes.push(input);
+          node.children.forEach(walk);
+        } else if (Array.isArray(node)) node.forEach(walk);
+      })(tree);
+      return boxes;
+    };
+    ok(modelBoxes(t).length === 3 && modelBoxes(t).every((b) => b.props.checked === true), '展开后列出 3 个模型，未配置时全部视为已选');
+    ok(textOf(t).includes('3 / 3 已选'), '未配置时显示 3 / 3 已选');
+    modelBoxes(t)[0].props.onChange();
+    t = rerender();
+    ok(textOf(t).includes('2 / 3 已选') && modelBoxes(t).filter((b) => b.props.checked).length === 2, '取消一个模型后显示 2 / 3 已选');
+    modelBoxes(t)[1].props.onChange();
+    t = rerender();
+    ok(textOf(t).includes('1 / 3 已选') && modelBoxes(t).map((b) => b.props.checked).join() === 'false,false,true', '再取消下一个模型后只剩最后一个保持勾选，之前取消的不会被重新选中');
+    modelBoxes(t)[0].props.onChange();
+    t = rerender();
+    ok(textOf(t).includes('2 / 3 已选') && modelBoxes(t).map((b) => b.props.checked).join() === 'true,false,true', '重新勾选第一个模型后为 2 / 3 已选');
+    modelBoxes(t)[0].props.onChange();
+    t = rerender();
+    ok(textOf(t).includes('1 / 3 已选') && modelBoxes(t).map((b) => b.props.checked).join() === 'false,false,true', '再次取消第一个模型后回到 1 / 3 已选');
+    const clearBtn = findNode(t, (n) => n.type === 'button' && n.children.includes('清空'));
+    clearBtn.props.onClick();
+    t = rerender();
+    ok(textOf(t).includes('0 / 3 已选') && modelBoxes(t).every((b) => b.props.checked === false), '“清空”后显示 0 / 3 已选');
+    const saveBtn = findNode(t, (n) => n.type === 'button' && n.children.includes('保存'));
+    await saveBtn.props.onClick();
+    const groupOp = mutateCalls.flatMap((ops) => ops).find((op) => op.path?.[0] === 'enabledModelsByGroup');
+    ok(JSON.stringify(groupOp?.value) === JSON.stringify({ 'cc-cheap': [] }), '保存时原样写入空数组（该分组不接入任何模型），不再被丢弃');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

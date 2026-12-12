@@ -3,16 +3,23 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const HOST_PACKAGE_RE = /^@(deepseek-ai\/dsh-llm(-pi-ai)?|earendil-works\/pi-ai)(\/|$)/;
 const STUB_URL = pathToFileURL(join(import.meta.dirname, 'test-reload.stubs.mjs')).href;
+// 可选：GODAGENT_TEST_SCHEMASTER=<宿主 schemastery 的 lib/index.mjs> 时用真实包校验 Config schema。
+// 桩只保证流程能跑通；方法名以真实包为准（z.record 曾在桩里通过、在宿主里报 not a function）。
+const REAL_SCHEMA_URL = process.env.GODAGENT_TEST_SCHEMASTER
+  ? pathToFileURL(resolve(process.env.GODAGENT_TEST_SCHEMASTER)).href : '';
 registerHooks({
   resolve(specifier, context, nextResolve) {
     try {
       return nextResolve(specifier, context);
     } catch (error) {
+      if (specifier === '@deepseek-ai/schemastery') {
+        return { url: REAL_SCHEMA_URL || STUB_URL, format: 'module', shortCircuit: true };
+      }
       if (HOST_PACKAGE_RE.test(specifier)) return { url: STUB_URL, format: 'module', shortCircuit: true };
       throw error;
     }
@@ -100,6 +107,16 @@ await apply(makeCtx(), noDefault);
 console.log('  registered =', [...live]);
 ok(!live.has('godagent'), '未注册没有 profile 的 godagent');
 ok(live.has('godagent:cc-cheap'), '注册了 godagent:cc-cheap');
+await unload();
+const filtered = Config({ enabled: true, defaultGroup: false, enabledGroups: ['cc-cheap'], enabledModelsByGroup: { 'cc-cheap': [] }, apiKey: 'sk-test-offline' });
+await apply(makeCtx(), filtered);
+ok(live.has('godagent:cc-cheap'), '空模型选择仍注册分组 provider');
+ok(liveAdapter.profiles().get('godagent:cc-cheap')?.piProvider?.models?.length === 0, '按组空白名单过滤该组全部模型');
+await unload();
+const selected = Config({ enabled: true, defaultGroup: false, enabledGroups: ['cc-cheap'], enabledModelsByGroup: { 'cc-cheap': ['claude-opus-4-6'] }, apiKey: 'sk-test-offline' });
+await apply(makeCtx(), selected);
+ok(liveAdapter.profiles().get('godagent:cc-cheap')?.piProvider?.models?.length === 1, '按组白名单保留指定模型');
+await unload();
 if (liveAdapter.constructor.isTestStub) {
   console.log('  （宿主适配器为桩，跳过图片请求目标断言）');
 } else {
@@ -135,7 +152,7 @@ await unload();
 
 console.log('case 4 · 保存群组选择时绕过仍有效的旧缓存');
 const routes = new Map();
-const selection = Config({ enabled: true, defaultGroup: false, enabledGroups: ['cc-cheap'], apiKey: 'sk-test-offline' });
+  const selection = Config({ enabled: true, defaultGroup: false, enabledGroups: ['cc-cheap'], apiKey: 'sk-test-offline' });
 await apply(makeCtx(routes), selection);
 const callsBeforeSave = groupsCalls;
 selection.enabledGroups = ['codex-cheap'];
